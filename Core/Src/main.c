@@ -21,7 +21,8 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include <stdio.h>
+#include "bmp280.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -42,9 +43,15 @@
 /* Private variables ---------------------------------------------------------*/
 I2C_HandleTypeDef hi2c1;
 I2C_HandleTypeDef hi2c2;
+UART_HandleTypeDef huart1;
 
 /* USER CODE BEGIN PV */
+BMP280_Handle bmp280;
+uint8_t bmp280_ready = 0U;
 
+/* Mirrored to RAM so the values can be read over SWD without a UART. */
+volatile float g_temperature_c = 0.0f;
+volatile float g_pressure_pa = 0.0f;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -52,6 +59,7 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_I2C1_Init(void);
 static void MX_I2C2_Init(void);
+static void MX_USART1_UART_Init(void);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -92,17 +100,49 @@ int main(void)
   MX_GPIO_Init();
   MX_I2C1_Init();
   MX_I2C2_Init();
+  MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
+  printf("\r\nBMP280 bring-up\r\n");
 
+  BMP280_Status bmp_status = BMP280_Init(&bmp280, &hi2c1);
+  if (bmp_status != BMP280_OK) {
+    printf("BMP280 init failed (status %d)\r\n", (int)bmp_status);
+    if (bmp_status == BMP280_ERR_CHIP_ID) {
+      uint8_t id = 0U;
+      if (BMP280_ReadChipId(&bmp280, &id) == BMP280_OK) {
+        printf("Unexpected chip ID 0x%02X (BMP280=0x58, BME280=0x60)\r\n", id);
+      }
+    }
+  } else {
+    bmp280_ready = 1U;
+    printf("BMP280 ready at 0x%02X\r\n", bmp280.addr);
+  }
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-	while (1) {
+  uint32_t last_read = 0U;
+  while (1) {
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-	}
+    if (bmp280_ready && (HAL_GetTick() - last_read) >= 500U) {
+      last_read = HAL_GetTick();
+
+      float temperature_c;
+      float pressure_pa;
+      if (BMP280_Read(&bmp280, &temperature_c, &pressure_pa) == BMP280_OK) {
+        g_temperature_c = temperature_c;
+        g_pressure_pa = pressure_pa;
+        printf("T = %.2f C | P = %.2f hPa | Alt = %.1f m\r\n",
+               temperature_c,
+               pressure_pa / 100.0f,
+               BMP280_Altitude(pressure_pa, 101325.0f));
+      } else {
+        printf("BMP280 read error\r\n");
+      }
+    }
+  }
   /* USER CODE END 3 */
 }
 
@@ -214,6 +254,39 @@ static void MX_I2C2_Init(void)
 }
 
 /**
+  * @brief USART1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_USART1_UART_Init(void)
+{
+
+  /* USER CODE BEGIN USART1_Init 0 */
+
+  /* USER CODE END USART1_Init 0 */
+
+  /* USER CODE BEGIN USART1_Init 1 */
+
+  /* USER CODE END USART1_Init 1 */
+  huart1.Instance = USART1;
+  huart1.Init.BaudRate = 115200;
+  huart1.Init.WordLength = UART_WORDLENGTH_8B;
+  huart1.Init.StopBits = UART_STOPBITS_1;
+  huart1.Init.Parity = UART_PARITY_NONE;
+  huart1.Init.Mode = UART_MODE_TX_RX;
+  huart1.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart1.Init.OverSampling = UART_OVERSAMPLING_16;
+  if (HAL_UART_Init(&huart1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN USART1_Init 2 */
+
+  /* USER CODE END USART1_Init 2 */
+
+}
+
+/**
   * @brief GPIO Initialization Function
   * @param None
   * @retval None
@@ -235,7 +308,15 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
-
+/**
+  * @brief  Newlib retarget hook used by the weak _write() in syscalls.c.
+  *         Sends one byte over USART1 so printf() works.
+  */
+int __io_putchar(int ch)
+{
+  HAL_UART_Transmit(&huart1, (uint8_t *)&ch, 1U, HAL_MAX_DELAY);
+  return ch;
+}
 /* USER CODE END 4 */
 
 /**
